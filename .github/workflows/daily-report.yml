@@ -1,0 +1,55 @@
+# Дневен отчет без собствен сървър: GitHub Actions пуска обхождането всеки ден и праща имейл.
+# Нужна е ВЪНШНА PostgreSQL база (напр. Neon или Supabase - проверете актуалните условия),
+# защото средата на Actions се изтрива след всяко пускане.
+#
+# Настройка: Settings → Secrets and variables → Actions → New repository secret
+#   DB_URL       jdbc:postgresql://<хост>/<база>?sslmode=require
+#   DB_USER, DB_PASSWORD
+#   SMTP_USER, SMTP_PASS (парола за приложение), MAIL_TO
+#   по желание: TG_TOKEN, TG_CHAT
+name: Daily report
+
+on:
+  schedule:
+    - cron: "0 5 * * *"        # 05:00 UTC = 07:00 (зима) / 08:00 (лято) в София
+  workflow_dispatch:            # бутон "Run workflow" за ръчно пускане
+
+concurrency:
+  group: daily-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Build
+        run: mvn -B -q package -DskipTests
+
+      - name: Restore specification cache
+        uses: actions/cache@v4
+        with:
+          path: spec_cache.txt
+          key: spec-cache-${{ github.run_id }}
+          restore-keys: spec-cache-
+
+      - name: Scrape, store prices, send report
+        run: java -jar target/laptop-tracker.jar run --email
+        env:
+          DB_URL: ${{ secrets.DB_URL }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+          ENABLED_SHOPS: ${{ vars.ENABLED_SHOPS }}
